@@ -1,4 +1,4 @@
-"""Render a resumable multi-task execution pack from JSON on stdin."""
+"""Render a review plan and execution pack from JSON, or check an existing pack."""
 
 import argparse
 from collections import Counter
@@ -14,6 +14,7 @@ import tempfile
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 SLUG = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
+OVERVIEW_LISTS = ("scope", "non_goals", "decisions", "flow", "interfaces", "risks", "validation")
 
 
 def require(condition, message):
@@ -50,12 +51,26 @@ def number(i):
     return f"C{i + 1:02d}"
 
 
+def validate_scope(paths, label):
+    require(len(paths) == len(set(paths)), f"{label}: duplicate scope path")
+    for name in paths:
+        require(name == name.strip()
+                and not any(p.lower() in ("", ".", "..", ".git", ".playbook") for p in name.split("/"))
+                and not re.search(r"[\\:*?\[\]{}\x00-\x1f]", name),
+                f"{label}: expected exact repository-relative file, got {name!r}")
+
+
 def validate(plan):
-    fields(plan, {"task", "base", "goal", "cards"}, {"rules", "contracts"}, "plan")
+    fields(plan, {"task", "base", "goal", "overview", "cards"}, {"rules", "contracts"}, "plan")
     require(text(plan["task"]) and SLUG.fullmatch(plan["task"]), "invalid task name")
     require(text(plan["base"]) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", plan["base"]),
             "expected full Git base SHA")
-    require(text(plan["goal"]), "missing goal")
+    require(text(plan["goal"]) and len(plan["goal"].splitlines()) == 1, "expected one-line goal")
+    overview = plan["overview"]
+    fields(overview, {"context", *OVERVIEW_LISTS}, set(), "overview")
+    require(text(overview["context"]), "overview: missing context")
+    for key in OVERVIEW_LISTS:
+        strings(overview[key], f"overview.{key}")
     strings(plan.get("rules", []), "rules", True)
     contracts = plan.get("contracts", {})
     require(isinstance(contracts, dict) and all(
@@ -70,12 +85,10 @@ def validate(plan):
                       "verify", "stop"}, {"use"}, label)
         for key in ("goal", "before", "stop"):
             require(text(card[key]), f"{label}: empty {key}")
+        require(len(card["goal"].splitlines()) == 1, f"{label}: expected one-line goal")
         for key in ("read", "decisions", "steps", "scope", "verify", "use"):
             strings(card.get(key, []), f"{label}.{key}", key in ("scope", "verify", "use"))
-        for name in card["scope"]:
-            require(not any(p.lower() in ("", ".", "..", ".git", ".playbook") for p in name.split("/"))
-                    and not re.search(r"[\\:*?\[\]\x00-\x1f]", name),
-                    f"{label}: expected exact repository-relative file, got {name!r}")
+        validate_scope(card["scope"], label)
         refs = card.get("use", [])
         require(len(set(refs)) == len(refs) and set(refs) <= contracts.keys(),
                 f"{label}: unknown or duplicate contract")
@@ -96,13 +109,24 @@ def bullets(items):
     return "\n".join(f"- {item}" for item in items)
 
 
+def render_overview(plan):
+    overview = plan["overview"]
+    roadmap = bullets(f"[{number(i)}](tasks/{number(i)}.md) {card['goal']}"
+                      for i, card in enumerate(plan["cards"]))
+    return template("plan.md", task=plan["task"], goal=plan["goal"], base=plan["base"],
+                    entry="[START.md](START.md)", context=overview["context"], roadmap=roadmap,
+                    **{key: bullets(overview[key]) for key in OVERVIEW_LISTS})
+
+
 def render(plan):
     uses = validate(plan)
     contracts = plan.get("contracts", {})
     # Short decisions stay on the card. Only long, shared contracts need another read.
     shared = {k for k, count in uses.items() if count > 1 and len(contracts[k]) > 240}
     files = {f"contracts/{k}.md": contracts[k].strip() + "\n" for k in shared}
+    files["PLAN.md"] = render_overview(plan)
     files["START.md"] = template("start.md", task=plan["task"], base=plan["base"],
+                                 review="[PLAN.md](PLAN.md)",
                                  goal=plan["goal"], rules=bullets(plan.get("rules", [])))
     cards = plan["cards"]
     for i, card in enumerate(cards):
@@ -174,18 +198,77 @@ def publish(plan, out_dir):
     return folder / "START.md"
 
 
+def check_pack(folder, retired):
+    """Check the handoff after in-place edits. Never execute commands or update progress."""
+    state = json.loads((folder / "progress.json").read_text(encoding="utf-8"),
+                       object_pairs_hook=unique_object)
+    require(isinstance(state, dict) and {"current", "lastPassed", "status"} <= state.keys(),
+            "invalid progress.json")
+    review = (folder / "PLAN.md").read_text(encoding="utf-8")
+    start = (folder / "START.md").read_text(encoding="utf-8")
+    require("[START.md](START.md)" in review and "[PLAN.md](PLAN.md)" in start,
+            "missing PLAN.md / START.md handoff link")
+    rows = re.findall(r"^- \[(C\d{2,})\]\(tasks/\1\.md\) (.+)$", review, re.M)
+    ids = [label for label, _ in rows]
+    actual = {path.stem for path in (folder / "tasks").glob("*.md")}
+    require(len(ids) >= 2 and len(set(ids)) == len(ids) and set(ids) == actual,
+            "PLAN.md roadmap and task files differ")
+    current = state["current"]
+    require((state["lastPassed"], current) in zip([None] + ids, ids + [None])
+            and (current is None) == (state["status"] == "PASS"),
+            "roadmap conflicts with progress.json")
+    first_pending = ids.index(current) if current else len(ids)
+    active = {"START.md": start}
+    for i, (label, goal) in enumerate(rows):
+        card = (folder / "tasks" / f"{label}.md").read_text(encoding="utf-8")
+        require(card.startswith(f"## {label} · 1. 目标：{goal}\n"),
+                f"{label}: goal differs from PLAN.md")
+        following = ids[i + 1] if i + 1 < len(ids) else "null"
+        require(re.findall(r"^仅 PASS 后的下一卡：`([^`]+)`", card, re.M) == [following],
+                f"{label}: expected next {following}")
+        if i < first_pending:
+            continue
+        active[label] = card
+        scope = re.search(r"^### 4\. [^\n]+\n(.+?)\n\n### 5\. ", card, re.M | re.S)
+        require(scope, f"{label}: missing scope")
+        if scope[1] != "只读，禁止改业务文件。":
+            lines = scope[1].splitlines()
+            require(all(line.startswith("- ") for line in lines), f"{label}: invalid scope")
+            validate_scope([line[2:] for line in lines], label)
+        for ref in re.findall(r"^- 必读契约：(.*)$", card, re.M):
+            match = re.fullmatch(r"\[([a-z0-9_-]+)\]\(\.\./contracts/\1\.md\)", ref)
+            require(match, f"{label}: invalid contract link: {ref}")
+            path = folder / "contracts" / f"{match[1]}.md"
+            active[path.name] = path.read_text(encoding="utf-8")
+            require(text(active[path.name]), f"{label}: empty contract {path.name}")
+    for token in retired:
+        hits = [name for name, body in active.items() if token in body]
+        require(not hits, f"retired text {token!r} in {', '.join(hits)}")
+    return len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", type=Path, help="external parent directory instead of .playbook")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--out-dir", type=Path, help="external parent directory instead of .playbook")
+    mode.add_argument("--check", type=Path, metavar="PACK", help="read-only handoff consistency check")
+    parser.add_argument("--retired", action="append", default=[], metavar="TEXT",
+                        help="with --check, reject obsolete literal text in pending instructions")
     args = parser.parse_args()
     try:
+        if args.check is not None:
+            count = check_pack(args.check, args.retired)
+            print(f"交接结构一致（{count} 张卡），未验证业务语义或执行结果。")
+            return 0
+        require(not args.retired, "--retired requires --check")
         plan = json.load(sys.stdin, object_pairs_hook=unique_object)
         entry = publish(plan, args.out_dir)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1
     print(f'{plan["goal"]}（{len(plan["cards"])} 张卡）')
-    print(f"读取「{entry}」，按文件执行全部任务，遇到阻塞就停。")
+    print(f"评审总方案：{entry.with_name('PLAN.md')}")
+    print(f"确认后在新会话输入：读取「{entry}」，执行当前卡，遇到阻塞就停。")
     return 0
 
 

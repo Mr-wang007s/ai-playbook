@@ -45,12 +45,14 @@ class PackTests(unittest.TestCase):
                 self.pack({**self.multi, "cards": cards}, error="at least two cards")
                 self.assertFalse(self.out.exists())
 
-    def test_only_entry_in_handoff_and_commands_are_data(self):
+    def test_review_and_execution_links_in_handoff_and_commands_are_data(self):
         card = self.multi["cards"][0]
         card["verify"] = ["touch unexpected", "echo $HOME"]
         result = self.pack(self.multi)
         root = self.out / "fix-cache"
+        self.assertIn(str(root / "PLAN.md"), result)
         self.assertIn(str(root / "START.md"), result)
+        self.assertLess(result.index("PLAN.md"), result.index("START.md"))
         self.assertNotIn(card["stop"], result)
         body = (root / "tasks/C01.md").read_text(encoding="utf-8")
         for part in (card["before"], card["decisions"][0], card["stop"], "AC1", "$HOME"):
@@ -64,6 +66,17 @@ class PackTests(unittest.TestCase):
         root = self.out / "fix-cache"
         self.assertIn(str(root / "START.md"), result)
         start = (root / "START.md").read_text(encoding="utf-8")
+        review = (root / "PLAN.md").read_text(encoding="utf-8")
+        self.assertIn("[PLAN.md](PLAN.md)", start)
+        self.assertIn("[START.md](START.md)", review)
+        self.assertIn(self.multi["base"], review)
+        for section in self.multi["overview"].values():
+            points = section if isinstance(section, list) else [section]
+            for point in points:
+                self.assertIn(point, review)
+        for index, card in enumerate(self.multi["cards"], 1):
+            self.assertIn(f"[C{index:02}](tasks/C{index:02}.md) {card['goal']}", review)
+            self.assertNotIn(card["verify"][0], review)
         state = json.loads((root / "progress.json").read_text(encoding="utf-8"))
         self.assertEqual((state["status"], state["current"], state["lastPassed"]),
                          ("PENDING", "C01", None))
@@ -74,6 +87,7 @@ class PackTests(unittest.TestCase):
         self.assertIn("`C02`", first)
         self.assertIn("`null`", last)
         self.assertNotIn(self.multi["cards"][1]["goal"], start + first)
+        self.assertNotIn(self.multi["overview"]["context"], start + first + last)
         self.assertFalse((root / "contracts").exists())
         for body in (first, last):
             self.assertIn(self.multi["contracts"]["item-key"], body)
@@ -101,10 +115,80 @@ class PackTests(unittest.TestCase):
         self.assertNotIn("item-key", third)
         self.assertIn("只读，禁止改业务文件", third)
         self.assertIn("人工取证", third)
+        self.pack("", "--check", root)
+
+    def test_review_requires_real_sections_before_writing(self):
+        for field, value in (("context", " "), ("flow", []), ("risks", "none"),
+                             ("validation", [""]), ("extra", ["unknown"])):
+            with self.subTest(field=field):
+                overview = {**self.multi["overview"], field: value}
+                self.pack({**self.multi, "overview": overview}, error="overview")
+                self.assertFalse(self.out.exists())
+        del self.multi["overview"]
+        self.pack(self.multi, error="overview")
+        self.assertFalse(self.out.exists())
+
+    def test_check_detects_stale_pending_instructions_without_changing_progress(self):
+        self.multi["cards"][0]["read"].append("src/retired/key.ts")
+        self.multi["cards"][1]["verify"].append("touch unexpected")
+        self.pack(self.multi)
+        root = self.out / "fix-cache"
+        progress = root / "progress.json"
+        state = json.loads(progress.read_text(encoding="utf-8"))
+        check = ("--check", root, "--retired", "src/retired/")
+        self.pack("", *check, error="C01")
+        state.update(lastPassed="C01", current="C02")
+        progress.write_text(json.dumps(state), encoding="utf-8")
+        self.pack("", *check)
+        self.pack("", *check, "--retired", "touch unexpected", error="C02")
+        self.assertFalse((self.repo / "unexpected").exists())
+        self.assertEqual(json.loads(progress.read_text(encoding="utf-8")), state)
+
+    def test_check_follows_inserted_card_order_not_filename_order(self):
+        self.multi["cards"].append({**self.multi["cards"][0], "goal": "追加的中间验收"})
+        self.pack(self.multi)
+        root = self.out / "fix-cache"
+        review = root / "PLAN.md"
+        prefix, second, third = review.read_text(encoding="utf-8").rstrip().rsplit("\n", 2)
+        review.write_text(f"{prefix}\n{third}\n{second}\n", encoding="utf-8")
+        for label, old, new in (("C01", "C02", "C03"), ("C03", "null", "C02"),
+                                ("C02", "C03", "null")):
+            path = root / f"tasks/{label}.md"
+            body = path.read_text(encoding="utf-8")
+            path.write_text(body.replace(f"下一卡：`{old}`", f"下一卡：`{new}`"), encoding="utf-8")
+        self.pack("", "--check", root)
+        progress = root / "progress.json"
+        state = json.loads(progress.read_text(encoding="utf-8"))
+        state.update(lastPassed="C01", current="C02")
+        progress.write_text(json.dumps(state), encoding="utf-8")
+        self.pack("", "--check", root, error="progress.json")
+
+    def test_check_rejects_drift_between_review_tasks_and_contracts(self):
+        self.multi["contracts"]["item-key"] = "old-contract " * 30
+        self.pack(self.multi)
+        root = self.out / "fix-cache"
+        args = ("--check", root)
+        self.pack("", *args, "--retired", "old-contract", error="item-key.md")
+        card = root / "tasks/C01.md"
+        body = card.read_text(encoding="utf-8")
+        for old, new, error in (
+            (self.multi["cards"][0]["goal"], "changed", "goal differs"),
+            ("下一卡：`C02`", "下一卡：`null`", "expected next"),
+            ("- src/key.ts\n", "- src/{key,store}.ts\n", "exact repository-relative"),
+            ("../contracts/item-key.md", "../contracts/other.md", "invalid contract link"),
+        ):
+            with self.subTest(error=error):
+                card.write_text(body.replace(old, new), encoding="utf-8")
+                self.pack("", *args, error=error)
+        card.write_text(body, encoding="utf-8")
+        (root / "contracts/item-key.md").unlink()
+        self.pack("", *args, error="item-key.md")
 
     def test_invalid_second_card_leaves_no_partial_pack(self):
         original = self.multi["cards"][1]
         for change in ({"scope": ["../other"]}, {"scope": ["src/*"]},
+                       {"scope": ["src/{one,two}.ts"]}, {"scope": ["a", "a"]},
+                       {"goal": "one\ntwo"},
                        {"scope": [".git/config"]}, {"scope": ["/absolute"]},
                        {"acceptance": {}}, {"use": ["missing"]}, {"steps": []},
                        {"decisions": [""]}, {"before": ""}, {"extra": True}):
