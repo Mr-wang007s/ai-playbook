@@ -1,67 +1,74 @@
 name: Bump Plugin Version
 
 on:
+  pull_request:
   push:
     branches:
       - main
-    paths:
-      - 'skills/**'
-      - 'agents/**'
-      - 'commands/**'
-      - 'hooks/**'
-      - '.mcp.json'
-      - '.claude-plugin/**'
 
 permissions:
-  contents: write
-
-concurrency:
-  group: bump-plugin-version-main
-  cancel-in-progress: false
+  contents: read
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -v
+
   bump-version:
+    needs: validate
+    permissions:
+      contents: write
+    concurrency:
+      group: bump-plugin-version-main
+      cancel-in-progress: false
     if: >-
+      github.event_name == 'push' &&
       !startsWith(github.event.head_commit.message, 'chore(release): bump plugin version') &&
       !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Auto-increment patch version in .claude-plugin/plugin.json
         id: bump
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           node <<'EOF'
           const fs = require('fs');
-          const { execSync } = require('child_process');
+          const { execFileSync } = require('child_process');
 
           const manifestPath = '.claude-plugin/plugin.json';
           const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-          const currentVersion = manifest.version || '1.0.0';
+          const currentVersion = manifest.version;
+          const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(currentVersion);
+          if (!match) {
+            throw new Error(`Unsupported version format in ${manifestPath}: "${currentVersion}" (expected X.Y.Z)`);
+          }
 
           let previousVersion = null;
-          try {
-            const prevRaw = execSync(`git show HEAD~1:${manifestPath}`, {
-              encoding: 'utf8',
-              stdio: ['ignore', 'pipe', 'ignore'],
-            });
-            previousVersion = JSON.parse(prevRaw).version;
-          } catch {
-            // Initial commit or manifest did not exist in HEAD~1
+          const before = process.env.BEFORE;
+          if (!/^0+$/.test(before)) {
+            const git = (...args) => execFileSync('git', args, {encoding: 'utf8'});
+            const changed = git('diff', '--name-only', before, 'HEAD', '--',
+              'skills', 'scripts', 'agents', 'commands', 'hooks', '.mcp.json', '.claude-plugin');
+            if (!changed) process.exit(0);
+            if (git('ls-tree', before, '--', manifestPath)) {
+              previousVersion = JSON.parse(git('show', `${before}:${manifestPath}`)).version;
+            }
           }
 
           if (previousVersion && previousVersion !== currentVersion) {
             console.log(`Version already manually updated (${previousVersion} -> ${currentVersion}). Skipping.`);
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'bumped=false\n');
             process.exit(0);
-          }
-
-          const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(currentVersion);
-          if (!match) {
-            throw new Error(`Unsupported version format in ${manifestPath}: "${currentVersion}" (expected X.Y.Z)`);
           }
 
           const nextVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
