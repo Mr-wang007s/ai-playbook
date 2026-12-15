@@ -99,6 +99,8 @@ def validate(plan):
         require(len(card["goal"].splitlines()) == 1, f"{label}: expected one-line goal")
         for key in ("read", "decisions", "steps", "scope", "verify", "use"):
             strings(card.get(key, []), f"{label}.{key}", key in ("scope", "verify", "use"))
+        require(all("\n" not in cmd and "\r" not in cmd for cmd in card["verify"]),
+                f"{label}: each verification command must fit on one line")
         validate_scope(card["scope"], label)
         refs = card.get("use", [])
         require(len(set(refs)) == len(refs) and set(refs) <= contracts.keys(),
@@ -161,7 +163,7 @@ def render(plan):
             verify=bullets(f"`{cmd}`" for cmd in card["verify"]) or "按上述 AC 逐项人工取证。",
             stop=card["stop"], next=number(i + 1) if i + 1 < len(cards) else "null",
         )
-    progress = {"task": plan["task"], "base": plan["base"], "head": plan["base"],
+    progress = {"protocol": 2, "task": plan["task"], "base": plan["base"], "head": plan["base"],
                 "current": number(0), "status": "PENDING", "lastPassed": None,
                 "attempts": 0, "blocker": None, "snapshot": None}
     files["progress.json"] = json.dumps(progress, ensure_ascii=False, indent=2) + "\n"
@@ -267,6 +269,8 @@ def check_pack(folder, retired):
         validate_units(json.loads(units_path.read_text(encoding="utf-8")), ids, readonly)
         active["WORKER.md"] = worker.read_text(encoding="utf-8")
         require(text(active["WORKER.md"]), "empty WORKER.md")
+        require(("--begin" in active["WORKER.md"]) == (state.get("protocol") == 2),
+                "WORKER.md and progress protocol differ")
     for token in retired:
         hits = [name for name, body in active.items() if token in body]
         require(not hits, f"retired text {token!r} in {', '.join(hits)}")

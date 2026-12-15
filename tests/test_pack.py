@@ -40,19 +40,21 @@ class PackFixture(unittest.TestCase):
         return result.stdout
 
 
-class DispatchTests(PackFixture):
+class DispatchFixture(PackFixture):
     def setUp(self):
         super().setUp()
-        self.multi["cards"][0]["verify"] = ["touch unexpected"]
+        self.multi["cards"][0]["verify"] = []
+        self.multi["cards"][1]["verify"] = ["git status --short"]
         self.multi["cards"].append({**self.multi["cards"][1], "scope": [], "verify": []})
         self.pack({**self.multi, "units": [["C01", "C02"], ["C03"]]})
         self.root = self.out / "fix-cache"
         self.progress = self.root / "progress.json"
         self.state = json.loads(self.progress.read_text())
 
-    def dispatch(self, *args, error=None):
+    def dispatch(self, *args, error=None, report=None):
         result = subprocess.run([sys.executable, "-B", DISPATCH, self.root / "START.md", *args],
-                                cwd=self.repo, text=True, capture_output=True)
+                                cwd=self.repo, text=True, capture_output=True,
+                                input=json.dumps(report) if report is not None else "")
         self.assertEqual(result.returncode, int(error is not None), result.stderr)
         if error:
             self.assertIn(error, result.stderr)
@@ -63,6 +65,107 @@ class DispatchTests(PackFixture):
     def update(self, **fields):
         self.state.update(fields)
         self.progress.write_text(json.dumps(self.state), encoding="utf-8")
+
+
+class ManagedDispatchTests(DispatchFixture):
+    proof = {"AC1": "input unchanged", "AC2": "distinct keys"}
+
+    def finish(self, card, **fields):
+        return self.dispatch("--finish", card, report={"status": "PASS", "proof": self.proof, **fields})
+
+    def implement_first(self):
+        self.assertEqual(self.dispatch("--begin", "C01")["status"], "RUNNING")
+        src = self.repo / "src"
+        src.mkdir()
+        (src / "key.ts").write_text("first", encoding="utf-8")
+        self.assertEqual(self.finish("C01")["next"], "C02")
+
+    def test_serial_units_block_and_restart_without_repeating_writes(self):
+        self.assertEqual(self.dispatch()["cards"], ["C01", "C02"])
+        self.implement_first()
+        self.assertEqual(self.dispatch()["cards"], ["C02"])
+        self.dispatch("--begin", "C02")
+        self.dispatch("--begin", "C02", error="RUNNING")
+        store = self.repo / "src/store.ts"
+        store.write_text("second", encoding="utf-8")
+        blocked = {"status": "BLOCKED", "blocker": "waiting for permission"}
+        self.dispatch("--finish", "C02", report=blocked)
+        self.dispatch("--after", "C01,C02", error="BLOCKED")
+        pending = self.dispatch()
+        self.assertEqual((pending["status"], pending["cards"]), ("BLOCKED", ["C02"]))
+        resumed = self.dispatch("--begin", "C02")
+        self.assertEqual(resumed["partial"], {"blocker": "waiting for permission", "changed": ["src/store.ts"]})
+        code = subprocess.run(["git", "status", "--short"], cwd=self.repo, capture_output=True).returncode
+        self.finish("C02", exits=[code], handoff="artifact v2")
+        receipt = json.loads((self.root / "receipts/C02.json").read_text())
+        self.assertEqual(receipt["changed"], ["src/store.ts"])
+        self.assertEqual(self.dispatch("--after", "C02")["cards"], ["C03"])
+        self.assertEqual(self.dispatch("--begin", "C03")["handoff"], "artifact v2")
+        self.finish("C03")
+        self.assertEqual(self.dispatch("--after", "C03")["status"], "PASS")
+        self.assertEqual(self.dispatch()["status"], "PASS")
+        (self.root / "receipts/C01.json").unlink()
+        self.dispatch(error="C01.json")
+
+    def test_no_change_missing_proof_and_unverified_commands_never_advance(self):
+        self.dispatch("--begin", "C02", error="not the current")
+        self.dispatch("--begin", "C01")
+        result = {"status": "PASS", "proof": self.proof}
+        self.dispatch("--finish", "C01", report=result, error="no effective change")
+        self.dispatch("--finish", "C01", report={"status": "PASS"}, error="missing acceptance")
+        self.assertFalse((self.root / "receipts/C01.json").exists())
+        (self.repo / "src").mkdir()
+        (self.repo / "src/key.ts").write_text("first", encoding="utf-8")
+        self.finish("C01")
+        self.dispatch("--begin", "C02")
+        (self.repo / "src/store.ts").write_text("second", encoding="utf-8")
+        for codes, error in (([], "zero exit"), ([1], "zero exit"), ([False], "invalid command"),
+                             ([0, 0], "invalid command")):
+            self.dispatch("--finish", "C02", report={**result, "exits": codes}, error=error)
+        self.assertEqual(json.loads(self.progress.read_text())["current"], "C02")
+
+    def test_delta_scope_includes_edits_to_existing_dirty_files_and_readonly_cards(self):
+        self.implement_first()
+        self.dispatch("--begin", "C02")
+        key = self.repo / "src/key.ts"
+        key.write_text("out of scope", encoding="utf-8")
+        result = {"status": "PASS", "proof": self.proof, "exits": [0]}
+        self.dispatch("--finish", "C02", report=result, error="outside card scope")
+        key.write_text("first", encoding="utf-8")
+        (self.repo / "src/store.ts").write_text("second", encoding="utf-8")
+        self.finish("C02", exits=[0])
+        self.dispatch("--begin", "C03")
+        key.write_text("changed by read-only card", encoding="utf-8")
+        self.dispatch("--finish", "C03", report={"status": "PASS", "proof": self.proof},
+                      error="outside card scope")
+
+    def test_unexpected_worktree_or_incomplete_history_stops_dispatch(self):
+        self.implement_first()
+        (self.repo / "src/key.ts").write_text("modified outside the worker", encoding="utf-8")
+        self.dispatch("--begin", "C02", error="snapshot drift")
+        self.update(current=None, lastPassed="C03", status="PASS")
+        self.dispatch(error="C02.json")
+
+    def test_altered_verification_and_duplicate_finish_are_rejected(self):
+        self.implement_first()
+        self.dispatch("--finish", "C01", report={}, error="not the current")
+        self.dispatch("--begin", "C02")
+        (self.repo / "src/store.ts").write_text("second", encoding="utf-8")
+        self.finish("C02", exits=[0])
+        path = self.root / "receipts/C02.json"
+        record = json.loads(path.read_text())
+        record["verify"][0]["exit"] = False
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.dispatch(error="zero exit")
+
+
+class DispatchTests(DispatchFixture):
+    def setUp(self):
+        super().setUp()
+        # Packs generated before managed handoff had no protocol field.
+        self.state.pop("protocol")
+        self.update()
+        (self.root / "WORKER.md").write_text("Use --save-snapshot to record the worktree.", encoding="utf-8")
 
     def receipt(self, card, following, status="PASS", snapshot=None):
         data = dict(card=card, next=following, head=self.multi["base"], status=status,
@@ -198,7 +301,9 @@ class PackTests(PackFixture):
         for part in ("NOT_RUN", "BLOCKED", "snapshot", "receipts/", "不重复实施"):
             self.assertIn(part, start + worker)
         self.assertIn("WORKER.md", start)
-        self.assertIn("--save-snapshot", worker)
+        self.assertEqual(state["protocol"], 2)
+        self.assertIn("--begin", worker)
+        self.assertIn("--finish", worker)
         self.assertEqual(json.loads((root / "units.json").read_text()), [["C01"], ["C02"]])
         self.assertEqual(list((root / "snapshots").iterdir()), [])
         self.assertEqual(self.git("status", "--porcelain", "-uall"), "")
@@ -315,7 +420,7 @@ class PackTests(PackFixture):
         original = self.multi["cards"][1]
         for change in ({"scope": ["../other"]}, {"scope": ["src/*"]},
                        {"scope": ["src/{one,two}.ts"]}, {"scope": ["a", "a"]},
-                       {"goal": "one\ntwo"},
+                       {"goal": "one\ntwo"}, {"verify": ["one\ntwo"]},
                        {"scope": [".git/config"]}, {"scope": ["/absolute"]},
                        {"acceptance": {}}, {"use": ["missing"]}, {"steps": []},
                        {"decisions": [""]}, {"before": ""}, {"extra": True}):

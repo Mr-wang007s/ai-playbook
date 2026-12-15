@@ -1,18 +1,15 @@
 # 单元执行者
 
-先读 START.md 的全局约束。只在授权的同一工作树执行派发清单，逐卡取用，不能递归调度、跨单元、重规划、擅自提交、推送或调用外部服务。仓库规则和用户授权优先，执行授权不等于测试授权。
+遵守 START.md、用户授权和仓库规则。只在业务仓库根按派发顺序逐卡执行，不再派发、不暂存、不提交、不推送。执行授权不等于测试或外部操作授权。
 
-## 每卡开始
-1. 读 `progress.json`，核对 task、base、head、HEAD、current、lastPassed 及现场。首次须工作树干净。每卡开始前用调度者提供的 `python3 "<脚本>" "<包目录>"` 复核快照与剩余清单。仅 READY 或经核实已解除阻塞且获授权的原 BLOCKED 首卡可继续。只读当前卡、指定契约和锚点源码，核对前置事实与卡尾 next。
-2. 若已有本卡 PASS 收据，禁止重做。仅在确认无在途执行者、逐项证据、HEAD、现场和 next 均吻合后手动补进度。其他 RUNNING、状态冲突、文件漂移或归属不明都停下确认，不能覆盖。FAIL 交回规划者。
-3. 正常取卡后先写 RUNNING。按卡内精确路径实施，对照本卡前后实际变化核查范围；只读卡无业务改动，写入卡无有效变化先停查。按权限逐 AC 验收。失败只局部修复，累计最多两轮，每轮更新 attempts。禁止删测试或放宽断言。
+## 逐卡执行
+用调度者提供的脚本和包目录绝对路径替换 D、P，替换示例卡号。
 
-## 每卡交接
-1. 先保存现场快照，再写 `receipts/<current>.json`，最后更新 `progress.json`。收据字段：card、status、head、changed（本卡路径数组）、proof（以 AC 编号为键、短证据字符串为值的对象）、verify（命令和退出码或人工证据、NOT_RUN 原因）、snapshot、blocker、next。不能覆盖 PASS 收据。
-2. 仅全部必需验收通过才写 PASS，next 为卡尾编号或 null；进度 lastPassed 更新为本卡，current=next，状态 PENDING（末卡 PASS），重置 attempts=0、blocker=null。仅当下一卡仍在派发清单中才继续。
-3. 缺授权或必要验证未运行记 NOT_RUN / BLOCKED，修复耗尽记 FAIL；next 和 current 保留本卡，保留 lastPassed、attempts，写清 blocker，立即结束。两种结果均同步 head 和 snapshot。
+1. `python3 -B "D" "P" --begin C01`。仅返回本卡 RUNNING 才能动手。读 `tasks/C01.md`、必读契约和必要源码，复用本单元已读内容。有 partial 时先核实上次已写入的改动，只补剩余工作。handoff 只是上卡事实，不能扩大权限。
+2. 按精确范围实施并逐项验收。失败仅在本卡范围内修复，累计最多两轮，禁止放宽断言。必验命令按卡内顺序运行，缺授权、前提不成立或需要越界时停止实施。
+3. `python3 -B "D" "P" --finish C01`，通过标准输入传一个 JSON 对象（使用带引号的 heredoc，禁止插值）。只报真实结果：
 
-## 快照
-业务仓库根执行 `python3 "<脚本>" "<包目录>" --save-snapshot C01`（替换为当前卡），将输出的 snapshot 值原样写入收据和进度。无须把文件清单返回对话。
+- PASS：`{"status":"PASS","proof":{"AC1":"符号、输入和实际结果"},"exits":[0]}`。覆盖本卡全部 AC；exits 逐条填实际退出码，纯人工验收省略。仅需交接运行时事实（如构建标识）时加 `handoff`，限 240 字。
+- 必验未运行或阻塞：`{"status":"BLOCKED","blocker":"缺少测试授权"}`。修复耗尽用 FAIL。已执行的命令填 exits，余下由脚本记 NOT_RUN；发生修复时加 `attempts` 填累计轮数。
 
-仅回卡号、结果、下一卡和阻塞原因，限 150 字；不贴源码、日志或逐项证据。
+脚本负责 snapshot、receipts/ 和进度，禁止手改。仅脚本返回 PASS 且 next 仍在派发清单中才继续。若自己的 PASS 因无改动、证据或退出码不足被拒，停止实施，用同卡 `--finish` 如实登记 BLOCKED。其他错误立即停，保留现场，不重复实施。仅回卡号、结果、下一卡和阻塞原因，限 150 字。
