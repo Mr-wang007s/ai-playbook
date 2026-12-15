@@ -19,7 +19,7 @@ class PluginTests(unittest.TestCase):
 
     def test_entry_points(self):
         folders = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
-        self.assertEqual(folders, {"pb-plan"})
+        self.assertEqual(folders, {"pb-plan", "pb-code"})
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r"/ai-playbook:([\w-]+)", readme)), folders)
         for name in folders:

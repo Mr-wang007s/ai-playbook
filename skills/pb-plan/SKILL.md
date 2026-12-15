@@ -12,7 +12,7 @@ disable-model-invocation: true
 ## 一份输入，两个入口
 
 - `PLAN.md` 给人评审。独立讲清现状、范围与非目标、选型及取舍、模块与数据流、接口、风险、验收。实施顺序由卡片生成。按任务规模写，不贴完整补丁。
-- `START.md` 给无对话历史的执行者。只靠入口、进度、当前卡和指定契约即可实施。每卡一个可观察结果，明确事实、决定、精确文件、步骤、反例与停止条件。不写“参考前文”“自行设计”或全局替换说明。
+- `START.md` 给无对话历史的执行者。全局约束放入口，逐卡协议放 WORKER.md。每卡一个可观察结果，明确事实、决定、精确文件、步骤、反例与停止条件。不写“参考前文”“自行设计”或全局替换说明。
 - 按[拆解规则](references/decomposition.md)串行拆至少两卡；只有一个实现点时另设真实入口或回归只读卡。按[质量清单](references/task-quality.md)核对总方案与每卡；服从项目测试时机，不取消必需验收。
 
 ## 只写一次
@@ -20,11 +20,12 @@ disable-model-invocation: true
 从业务仓库根执行 `python3 "<本技能目录>/scripts/pack.py"`（用此 SKILL.md 的真实所在目录）。按[输入示例](references/examples.md)将纯 JSON 一次传给标准输入，避免 shell 插值，不在业务目录写中间文件。脚本只生成文件，不运行验证。
 
 - `task` 短英文名，`base` 完整 SHA，`goal` 一句话，`overview` 按示例填全，`cards` 顺序数组。可选 `rules` 全局约束数组，`contracts` 具名共享文本字典。
+- 规划执行单元 `units`：默认每卡独立，仅合并共享大量源码和契约的连续写入卡，每组最多三卡。只读验收单列。每单元一个新上下文，不能依赖上单元的对话。
 - 卡字段按示例填写。只读卡 `scope:[]`，无命令时 `verify:[]` 并写明人工取证方法。
 
-默认 `.playbook/<task>/`；也可 `--out-dir <仓库外目录>`。重名不覆盖，校验失败先解决。成功返回目标、卡数、可打开的 PLAN.md 评审链接和确认后读取 START.md 的新会话提示。用户要求先评审时等待确认，不启动执行。
+默认 `.playbook/<task>/`；也可 `--out-dir <仓库外目录>`。重名不覆盖，校验失败先解决。成功返回目标、卡数、PLAN.md 评审链接，提示确认后在轻量模型新会话输入 `/pb-code "<START.md 路径>"`。不启动执行。
 
-缺脚本时按[总方案](templates/plan.md)、[入口](templates/start.md)和[任务卡](templates/task.md)模板生成 PLAN.md、START.md、tasks/C01.md 起的连续卡、空 receipts/ 和 progress.json（task、base、head=base、current=C01、status=PENDING、attempts=0、lastPassed/blocker/snapshot 均为 null）。末卡下一步为 null。只读时说明无法保存，保留双入口结构，不虚构路径。
+缺脚本时按[总方案](templates/plan.md)、[入口](templates/start.md)、[执行协议](templates/worker.md)和[任务卡](templates/task.md)模板生成 PLAN.md、START.md、WORKER.md、units.json、tasks/C01.md 起的连续卡、空 receipts/、snapshots/ 和 progress.json（task、base、head=base、current=C01、status=PENDING、attempts=0、lastPassed/blocker/snapshot 均为 null）。末卡下一步为 null。只读时说明无法保存，不虚构路径。
 
 ## 修订
 

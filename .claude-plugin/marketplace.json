@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "ai-playbook",
-  "description": "File-based handoffs from a planning model to a coding agent.",
+  "description": "Reviewable plans and isolated, resumable execution.",
   "owner": {
     "name": "Mr-wang007s",
     "url": "https://github.com/Mr-wang007s"
@@ -10,7 +10,7 @@
     {
       "name": "ai-playbook",
       "source": "./",
-      "description": "Use pb-plan to generate resumable multi-task execution packs. No executor plugin required.",
+      "description": "Use pb-plan for planning and pb-code for serial execution with fresh local subagents.",
       "category": "development"
     }
   ]

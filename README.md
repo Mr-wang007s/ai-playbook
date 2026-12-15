@@ -1,14 +1,20 @@
 # AI Playbook
 
-只提供一个技能 [`/pb-plan`](skills/pb-plan/SKILL.md)。强模型先读真实代码，生成一份可独立评审的 `PLAN.md` 和一套从 `START.md` 开始执行的任务卡。执行端不需要安装插件或 Python，只需要 Git 和业务项目自己的工具。
+用强模型 [`/pb-plan`](skills/pb-plan/SKILL.md) 生成可评审的技术方案，再在轻量模型新会话用 [`/pb-code`](skills/pb-code/SKILL.md) 执行。每个执行单元分配一个全新本地子 Agent，共享工作树、串行交接。主对话只调度，不搬运源码、长日志或历史对话。
 
 ## 规划、评审、交接
 
 1. 在干净的业务仓库里，用强模型输入 `/pb-plan 修复同版本删除子项后仍读到旧缓存的问题`。Claude Code 使用 `/ai-playbook:pb-plan`。
 2. 打开返回的 `.playbook/fix-cache/PLAN.md`，先看方案、取舍、影响范围和验收，再按任务索引抽查具体实现。需要改动时直接说 `/pb-plan 修订 .playbook/fix-cache/ 同时覆盖批量读取入口`。
-3. 确认后，在同一工作树新开轻量模型会话，输入：**读取 `.playbook/fix-cache/START.md`，执行当前卡，遇到阻塞就停。** 不用复制讨论、JSON 或源码。
+3. 确认后，在同一工作树新开轻量模型会话，输入 **`/pb-code .playbook/fix-cache/`**。Claude Code 使用 `/ai-playbook:pb-code .playbook/fix-cache/`。自动执行所有剩余单元，遇阻即停。
 
-要连续执行可把“当前卡”换成“全部任务”。中断后仍用同一个入口。插件不负责切换模型、发起 API 请求、自动跑测试或提交代码。
+## 执行与恢复
+
+`/pb-code` 只接收执行包目录或 `START.md` 路径。每个单元结束后核对逐卡 PASS 收据、下一卡、HEAD 和工作树快照，一致才启动下一个子 Agent。
+
+阻塞解除后，再次输入同一条命令。确认原问题已解决且授权齐全后，从未完成的卡继续。重复调用不会自动授权测试、提交或推送，也不会接管 RUNNING 或重试 FAIL。
+
+需要 Python 3、Git 和支持独立上下文、同一工作树写入的本地子 Agent 的客户端。缺少条件时停止。不要并行启动多个调度者。
 
 ## 生成什么
 
@@ -18,7 +24,10 @@
 .playbook/fix-cache/
 ├── PLAN.md            总方案、风险、验收与任务索引
 ├── START.md           执行入口和全局约束
-├── progress.json      基线、当前卡和现场摘要
+├── WORKER.md          单元内逐卡实施和交接协议
+├── units.json         有序分组，例如 [["C01"], ["C02"]]
+├── progress.json      基线、当前卡和快照引用
+├── snapshots/         现场快照，初始为空
 ├── tasks/
 │   ├── C01.md         实现新键及其单测
 │   └── C02.md         接入读写并验证真实路径
@@ -28,9 +37,11 @@
 
 [总方案模板](skills/pb-plan/templates/plan.md)用于回答“为什么这样改、影响谁、怎么验收”，索引直接从任务卡生成。每卡只承担一个可观察结果，分开写前置事实、读写位置、已定方案、步骤、验收和停止条件。短契约直接放进对应卡；超过 240 个字符且被多卡引用的契约才单独保存。执行者不需要加载总方案或所有历史卡。
 
-## 如何续跑和审查
+卡是验收边界，单元是上下文边界。默认每卡独立；强模型可把高度共享源码与契约的连续写入卡合为一组，最多三张。只读验收独立。每卡仍有独立写入范围、收据和进度。只有 `progress.json.current` 决定恢复位置，按卡尾 next 衔接，不按文件名排序。旧执行包没有单元和 WORKER 时按原协议逐卡派发，保留内联快照，无需重新规划。
 
-- 执行者只读入口、进度、当前卡和它明确引用的契约。先写收据，再更新进度；只有 PASS 才前进。必要验证未获授权时记录 NOT_RUN 并停止。项目测试时机和用户授权始终优先。
+## 如何审查
+
+- 执行者只读入口、执行协议、进度、当前卡和它明确引用的契约，按锚点读取源码。先保存快照和收据，再更新进度；只有 PASS 才前进。必要验证未获授权时记录 NOT_RUN 并停止。项目测试时机和用户授权始终优先。
 - 环境恢复后从原入口继续。设计冲突时交给强模型：`/pb-plan 修订 .playbook/fix-cache/ C02 的调用方没有完整 ID`。按[修订流程](skills/pb-plan/references/revision.md)同步总方案、契约、所有受影响的未完成卡和最终验收。不能只在入口写“以下规则覆盖原卡”。保留基线、进度和历史收据。
 - 文件是协作约定，不是强制隔离，也不能证明模型自报真实。涉及公共接口、缓存、并发或数据迁移等风险时，另开独立会话或使用 IDE 审查：`对照执行包验收标准和基线到当前的实际改动，核对测试覆盖与遗漏，给出卡号和具体证据。`
 
@@ -50,9 +61,9 @@ python3 "$PLAYBOOK/skills/pb-plan/scripts/pack.py" < /path/to/plan.json
 python3 "$PLAYBOOK/skills/pb-plan/scripts/pack.py" --check .playbook/fix-cache --retired 'src/old-cache/'
 ```
 
-该检查不写进度、不运行卡内命令，也不能判断技术方案是否正确。旧词检查只覆盖 START.md、未完成卡及其引用的契约，不要求改写已完成的历史记录。
+该检查不写进度、不运行卡内命令，也不能判断技术方案是否正确。旧词检查只覆盖 START.md、WORKER.md、未完成卡及其引用的契约，不要求改写已完成的历史记录。
 
-旧版的执行、审查、定位和沉淀命令不再注册。旧版 `plan.json` 仍可按文件交接，[check_plan.py](scripts/check_plan.py) 保留旧格式的保存和校验，不用于新执行包。
+[`dispatch.py`](skills/pb-code/scripts/dispatch.py) 只向调度者返回下一组卡号或停止原因，不启动模型、不运行卡内命令、不改进度。只有执行者显式使用 `--save-snapshot` 时才保存现场。早期单文件 `plan.json` 不是执行包，仍用 [check_plan.py](scripts/check_plan.py) 保存和校验。
 
 ## 安装与更新
 

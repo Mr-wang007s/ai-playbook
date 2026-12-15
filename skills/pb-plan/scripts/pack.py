@@ -51,6 +51,17 @@ def number(i):
     return f"C{i + 1:02d}"
 
 
+def validate_units(units, ids, readonly):
+    require(isinstance(units, list) and all(
+        isinstance(group, list) and 1 <= len(group) <= 3 for group in units),
+        "units: expected groups of 1-3 cards")
+    require([card for group in units for card in group] == ids,
+            "units: cover each card exactly once in roadmap order")
+    for group in units:
+        require(len(group) == 1 or readonly.isdisjoint(group),
+                "units: keep read-only acceptance separate")
+
+
 def validate_scope(paths, label):
     require(len(paths) == len(set(paths)), f"{label}: duplicate scope path")
     for name in paths:
@@ -61,7 +72,7 @@ def validate_scope(paths, label):
 
 
 def validate(plan):
-    fields(plan, {"task", "base", "goal", "overview", "cards"}, {"rules", "contracts"}, "plan")
+    fields(plan, {"task", "base", "goal", "overview", "cards"}, {"rules", "contracts", "units"}, "plan")
     require(text(plan["task"]) and SLUG.fullmatch(plan["task"]), "invalid task name")
     require(text(plan["base"]) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", plan["base"]),
             "expected full Git base SHA")
@@ -126,9 +137,14 @@ def render(plan):
     files = {f"contracts/{k}.md": contracts[k].strip() + "\n" for k in shared}
     files["PLAN.md"] = render_overview(plan)
     files["START.md"] = template("start.md", task=plan["task"], base=plan["base"],
-                                 review="[PLAN.md](PLAN.md)",
+                                 review="[PLAN.md](PLAN.md)", worker="[WORKER.md](WORKER.md)",
                                  goal=plan["goal"], rules=bullets(plan.get("rules", [])))
     cards = plan["cards"]
+    ids = [number(i) for i in range(len(cards))]
+    units = plan.get("units", [[label] for label in ids])
+    validate_units(units, ids, {label for label, card in zip(ids, cards) if not card["scope"]})
+    files["units.json"] = json.dumps(units) + "\n"
+    files["WORKER.md"] = template("worker.md")
     for i, card in enumerate(cards):
         decisions = list(card["decisions"])
         for ref in card.get("use", []):
@@ -190,6 +206,7 @@ def publish(plan, out_dir):
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         staged = Path(tmp) / "pack"
         (staged / "receipts").mkdir(parents=True)
+        (staged / "snapshots").mkdir()
         for name, content in files.items():
             path = staged / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +236,7 @@ def check_pack(folder, retired):
             "roadmap conflicts with progress.json")
     first_pending = ids.index(current) if current else len(ids)
     active = {"START.md": start}
+    readonly = set()
     for i, (label, goal) in enumerate(rows):
         card = (folder / "tasks" / f"{label}.md").read_text(encoding="utf-8")
         require(card.startswith(f"## {label} · 1. 目标：{goal}\n"),
@@ -226,6 +244,8 @@ def check_pack(folder, retired):
         following = ids[i + 1] if i + 1 < len(ids) else "null"
         require(re.findall(r"^仅 PASS 后的下一卡：`([^`]+)`", card, re.M) == [following],
                 f"{label}: expected next {following}")
+        if "\n只读，禁止改业务文件。\n" in card:
+            readonly.add(label)
         if i < first_pending:
             continue
         active[label] = card
@@ -241,6 +261,12 @@ def check_pack(folder, retired):
             path = folder / "contracts" / f"{match[1]}.md"
             active[path.name] = path.read_text(encoding="utf-8")
             require(text(active[path.name]), f"{label}: empty contract {path.name}")
+    units_path = folder / "units.json"
+    worker = folder / "WORKER.md"
+    if units_path.exists() or worker.exists() or "[WORKER.md](WORKER.md)" in start:
+        validate_units(json.loads(units_path.read_text(encoding="utf-8")), ids, readonly)
+        active["WORKER.md"] = worker.read_text(encoding="utf-8")
+        require(text(active["WORKER.md"]), "empty WORKER.md")
     for token in retired:
         hits = [name for name, body in active.items() if token in body]
         require(not hits, f"retired text {token!r} in {', '.join(hits)}")
@@ -268,7 +294,7 @@ def main():
         return 1
     print(f'{plan["goal"]}（{len(plan["cards"])} 张卡）')
     print(f"评审总方案：{entry.with_name('PLAN.md')}")
-    print(f"确认后在新会话输入：读取「{entry}」，执行当前卡，遇到阻塞就停。")
+    print(f'确认后在新会话输入：/pb-code "{entry}"')
     return 0
 
 

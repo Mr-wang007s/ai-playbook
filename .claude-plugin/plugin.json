@@ -1,7 +1,7 @@
 {
   "name": "ai-playbook",
-  "version": "1.0.4",
-  "description": "Plan once with pb-plan. Hand off a resumable multi-task execution pack to any coding agent.",
+  "version": "1.1.0",
+  "description": "Create reviewable plans with pb-plan. Run them serially with pb-code, using a fresh local subagent for each execution unit.",
   "author": {
     "name": "Mr-wang007s",
     "url": "https://github.com/Mr-wang007s"
