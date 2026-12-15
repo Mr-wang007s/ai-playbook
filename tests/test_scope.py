@@ -8,7 +8,7 @@ import unittest
 from scripts.check_plan import validate
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE = ROOT / "skills/plan-runbook/references/runbook-template.md"
+TEMPLATE = ROOT / "skills/pb-plan/references/example.md"
 EXAMPLE = json.loads(TEMPLATE.read_text(encoding="utf-8").split("```json\n")[1].split("```")[0])
 
 

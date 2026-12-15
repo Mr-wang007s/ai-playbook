@@ -2,31 +2,33 @@
 
 用 GPT-6.3 Astra 决定**做什么、不能改什么、如何验收**，用 DeepSeek V4.1 Flash 写代码和跑定向检查。通过一份短契约跨会话交接，不必让两个模型各生成一遍完整代码。插件提供显式调用的技能，不替你切换模型、发起 API 请求或自动提交。
 
-## 最短使用路径
+## 记两个命令：`/pb-plan` 定方案，`/pb-code` 写代码
 
-**普通需求**：手动选择模型，在同一业务仓库的两个新会话中分别输入：
+支持短名的客户端输入 `/pb-` 查找。Claude Code 使用完整插件名，例如 `/ai-playbook:pb-plan`。按任务选入口，不必把五条命令都跑一遍。
 
-```text
-GPT-6.3 Astra
-/ai-playbook:plan-runbook 同版本删除子项后仍读到旧缓存。只输出 L2 JSON 契约。
+- **小改动**：直接让 Flash `/pb-code 把 README.md 的标题改成 AI Playbook，只改标题`。
+- **普通需求**：让 GPT `/pb-plan 同版本删除子项后仍读到旧缓存`，把计划交给 Flash `/pb-code`。默认 L2，指定关键决策和反例；L1 适合简单任务，L3 只补关键片段。见[计划示例](skills/pb-plan/references/example.md)。
+- **不知道改哪里**：可先让 Flash `/pb-scan 查缓存键生成和读取路径`，只把短索引带到规划会话。
 
-DeepSeek V4.1 Flash
-/ai-playbook:execute-plan 按下面的契约实现并定向验证，只回短报告。<粘贴 JSON>
-```
+### 旧命令迁移
 
-也可将 JSON 保存在工作树外，第二步传文件路径。不要带上完整历史、成功日志或重复的源码。规划时已有方案就直接压缩，不再多开一轮讨论。参见[契约示例](skills/plan-runbook/references/runbook-template.md)。
+更新后用下列新入口，旧名不再注册，避免命令列表出现两套。已有 JSON 和 Markdown 计划仍可传给 `/pb-code`。
 
-- **简单局部改动**：直接让 Flash `/ai-playbook:execute-plan 将 <文件> 中的 <旧文案> 改成 <新文案>，只改这一处`。不必先生成计划。
-- **跨模块且入口未知**：先让 Flash [`/scout`](skills/scout/SKILL.md) 返回带位置的只读索引，交给 GPT 重点复核。已知位置就跳过。
-- **精度**：[`/plan-runbook`](skills/plan-runbook/SKILL.md) 的 L1 只定目标和边界，L2 默认指定符号、算法和反例，L3 仅对关键难点补片段或补丁。旧 Markdown 手册仍可交给 [`/execute-plan`](skills/execute-plan/SKILL.md)，但脚本只检查 JSON。
+| 用途 | 短名 | Claude Code | 原名 |
+| --- | --- | --- | --- |
+| 规划 | [`/pb-plan`](skills/pb-plan/SKILL.md) | `/ai-playbook:pb-plan` | `/plan-runbook` |
+| 执行 | [`/pb-code`](skills/pb-code/SKILL.md) | `/ai-playbook:pb-code` | `/execute-plan` |
+| 审查 | [`/pb-review`](skills/pb-review/SKILL.md) | `/ai-playbook:pb-review` | `/strict-review` |
+| 定位 | [`/pb-scan`](skills/pb-scan/SKILL.md) | `/ai-playbook:pb-scan` | `/scout` |
+| 沉淀 | [`/pb-learn`](skills/pb-learn/SKILL.md) | `/ai-playbook:pb-learn` | `/distill-skill` |
 
 ## 看执行报告决定下一步
 
 - `VERIFIED`：低风险且验收通过。仍遵守业务仓库的必需审查与测试要求。
-- `REVIEW_REQUIRED`：如缓存、公共契约、并发、迁移、计费等。让 GPT `/ai-playbook:strict-review 按契约 base 审到当前工作树，含已提交修改`，附契约和短报告。审查者直接读取 diff，不必再粘贴代码。
+- `REVIEW_REQUIRED`：如缓存、公共契约、并发、迁移、计费等。让 GPT `/pb-review` 按计划审查。审查者直接读取 diff，不必再粘贴代码。
 - `BLOCKED`：范围不够、需要决策或同一问题两轮修复未果。只把失败位置、尝试、未完成项和待决问题交给 GPT；保留原契约，仅替换确认过的字段。续作时给 Flash 更新后的契约和上次报告，先核对实际变更。
 
-[`/strict-review`](skills/strict-review/SKILL.md) 返回 `PASS`、`CHANGES REQUESTED` 或 `INCONCLUSIVE`。已提交的功能分支应提供目标分支或精确基线；空范围不能判通过。需要沉淀经验时，再用 [`/distill-skill`](skills/distill-skill/SKILL.md) 去重并预览，确认后写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
+`/pb-review` 返回 `PASS`、`CHANGES REQUESTED` 或 `INCONCLUSIVE`。已提交的功能分支应提供目标分支或精确基线；空范围不能判通过。需要沉淀经验时，再用 `/pb-learn` 去重并预览，确认后写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
 
 ## 可选的本地检查（Python 3 + Git，无第三方依赖）
 
@@ -51,7 +53,7 @@ Claude Code：
 
 在 `/plugin` 的 Marketplaces 中可开启自动更新；手动更新使用 `claude plugin marketplace update ai-playbook && claude plugin update ai-playbook@ai-playbook`，随后 `/reload-plugins`。Cursor 如支持 Third-Party Imports，可检查导入后的命令列表。
 
-支持 Agent Skills 的其他客户端可用 `npx skills add Mr-wang007s/ai-playbook -g` 安装、`npx skills update -g` 更新，按客户端用 `/plan-runbook` 等短名。只复制技能目录的安装方式可能不含仓库脚本。
+支持 Agent Skills 的其他客户端可用 `npx skills add Mr-wang007s/ai-playbook -g` 安装、`npx skills update -g` 更新。只复制技能目录的安装方式可能不含仓库脚本。
 
 ## 维护与评测
 

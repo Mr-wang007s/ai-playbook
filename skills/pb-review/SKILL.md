@@ -1,6 +1,7 @@
 ---
-name: strict-review
-description: 独立增量审查已提交或工作区变更，对照验收条件报告可证实的缺陷、证据缺口与裁决。
+name: pb-review
+description: 审改动｜只读核对增量与验收结果，指出阻塞缺陷或缺失证据。
+argument-hint: "[计划文件、提交或分支范围]"
 disable-model-invocation: true
 ---
 

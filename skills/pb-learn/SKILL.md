@@ -1,6 +1,7 @@
 ---
-name: distill-skill
-description: 将经验证的纠偏经验去重、限定适用范围，经确认后更新规则或技能。
+name: pb-learn
+description: 记经验｜提炼可复用的纠偏，去重并确认后更新规则。无需每次执行。
+argument-hint: "[要记住的经验]"
 disable-model-invocation: true
 ---
 

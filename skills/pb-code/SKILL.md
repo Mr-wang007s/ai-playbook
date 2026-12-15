@@ -1,6 +1,7 @@
 ---
-name: execute-plan
-description: 快速模型执行精简任务契约或明确的小任务，定向验证，仅升级无法局部解决的问题。
+name: pb-code
+description: 写代码｜执行计划或直接做小改动，定向验证，按结果给出下一步。
+argument-hint: "<计划文件、JSON 或简单需求>"
 disable-model-invocation: true
 ---
 
