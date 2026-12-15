@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "ai-playbook",
-  "description": "Personal AI coding workflow plugin: plan-to-runbook compiler, adversarial code reviewer, and skill distiller.",
+  "description": "Personal AI coding workflows for compact handoffs between planning and execution models.",
   "owner": {
     "name": "Mr-wang007s",
     "url": "https://github.com/Mr-wang007s"
@@ -10,7 +10,7 @@
     {
       "name": "ai-playbook",
       "source": "./",
-      "description": "Compile plans into zero-ambiguity runbooks for lightweight models, audit diffs with frontier models, and distill reusable coding workflows.",
+      "description": "Scout, plan, execute, review and distill with compact task contracts and risk-based checks.",
       "category": "development"
     }
   ]

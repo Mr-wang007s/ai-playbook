@@ -1,114 +1,60 @@
-# AI Playbook Plugin
+# AI Playbook
 
-个人跨设备（公司电脑 & 家里电脑）、跨客户端通用的 AI 编码工程插件仓库。
+用 GPT-6.3 Astra 决定**做什么、不能改什么、如何验收**，用 DeepSeek V4.1 Flash 写代码和跑定向检查。通过一份短契约跨会话交接，不必让两个模型各生成一遍完整代码。插件提供显式调用的技能，不替你切换模型、发起 API 请求或自动提交。
 
-采用单一标准的 **Claude Code Plugin（`.claude-plugin/`）** 规范组织代码，并通过 **GitHub Actions 自动递增版本号（Auto-Bump Patch Version）** 彻底解决插件更新时因 `version` 未变而卡在旧缓存的问题。
+## 最短使用路径
 
----
+**普通需求**：手动选择模型，在同一业务仓库的两个新会话中分别输入：
 
-## 一、核心工作流：强弱模型高低配闭环
+```text
+GPT-6.3 Astra
+/ai-playbook:plan-runbook 同版本删除子项后仍读到旧缓存。只输出 L2 JSON 契约。
 
-针对复杂需求或 Bug 修复，通过本插件提供的斜杠命令串起高性价比、低翻车率的研发闭环：
-
-```mermaid
-flowchart LR
-  Discuss["1. 强模型讨论方案\n(Plan Mode 对齐思路)"] --> Runbook["2. plan-runbook\n(强模型编译零推理施工手册)"]
-  Runbook --> Exec["3. 弱/快模型执行\n(按手册锚点逐步替换)"]
-  Exec -->   Audit["4. strict-review\n(实证门禁终审)"]
-  Audit --> Distill["5. distill-skill\n(踩坑后一键提炼沉淀)"]
+DeepSeek V4.1 Flash
+/ai-playbook:execute-plan 按下面的契约实现并定向验证，只回短报告。<粘贴 JSON>
 ```
 
-### 内置技能 / 斜杠命令（平时 0 Token，仅显式调用时加载）
+也可将 JSON 保存在工作树外，第二步传文件路径。不要带上完整历史、成功日志或重复的源码。规划时已有方案就直接压缩，不再多开一轮讨论。参见[契约示例](skills/plan-runbook/references/runbook-template.md)。
 
-| 技能名 | 适用模型 | 作用说明 |
-| :--- | :--- | :--- |
-| **`plan-runbook`** | 强模型（规划侧） | 亲自读透源码、类型与 Lint 约束，将粗粒度方案编译为包含**白名单文件、唯一 `Before/After` 完整代码锚点、异常停机准则与定向验证命令**的精确施工手册，消除弱模型自由发挥空间。 |
-| **`strict-review`** | 强模型（验收侧） | 实现完成后以实证门禁视角审查 `git diff`（及可选计划/Runbook），经过**可达性、消费方、坏结果**反证过滤，只报告真实缺陷（越界修改、逻辑错误、契约破坏、假单测），无实质问题直接给出 `PASS`。 |
-| **`distill-skill`** | 任意主力模型 | 在某次对话中花多轮把 AI 纠偏成功后，将实战经验按作用域分拣沉淀回本插件仓库 `skills/` 或业务仓库的 `AGENTS.md`。 |
+- **简单局部改动**：直接让 Flash `/ai-playbook:execute-plan 将 <文件> 中的 <旧文案> 改成 <新文案>，只改这一处`。不必先生成计划。
+- **跨模块且入口未知**：先让 Flash [`/scout`](skills/scout/SKILL.md) 返回带位置的只读索引，交给 GPT 重点复核。已知位置就跳过。
+- **精度**：[`/plan-runbook`](skills/plan-runbook/SKILL.md) 的 L1 只定目标和边界，L2 默认指定符号、算法和反例，L3 仅对关键难点补片段或补丁。旧 Markdown 手册仍可交给 [`/execute-plan`](skills/execute-plan/SKILL.md)，但脚本只检查 JSON。
 
----
+## 看执行报告决定下一步
 
-## 二、在任意电脑上安装与自动同步
+- `VERIFIED`：低风险且验收通过。仍遵守业务仓库的必需审查与测试要求。
+- `REVIEW_REQUIRED`：如缓存、公共契约、并发、迁移、计费等。让 GPT `/ai-playbook:strict-review 按契约 base 审到当前工作树，含已提交修改`，附契约和短报告。审查者直接读取 diff，不必再粘贴代码。
+- `BLOCKED`：范围不够、需要决策或同一问题两轮修复未果。只把失败位置、尝试、未完成项和待决问题交给 GPT；保留原契约，仅替换确认过的字段。续作时给 Flash 更新后的契约和上次报告，先核对实际变更。
 
-### 1. Claude Code + Cursor（主推：安装一次，两端生效）
+[`/strict-review`](skills/strict-review/SKILL.md) 返回 `PASS`、`CHANGES REQUESTED` 或 `INCONCLUSIVE`。已提交的功能分支应提供目标分支或精确基线；空范围不能判通过。需要沉淀经验时，再用 [`/distill-skill`](skills/distill-skill/SKILL.md) 去重并预览，确认后写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
 
-在 **Claude Code** 中注册你的 GitHub 仓库为 Marketplace 并安装插件：
+## 可选的本地检查（Python 3 + Git，无第三方依赖）
+
+从**业务仓库根目录**运行，`PLAYBOOK` 指向本插件源码根目录，`PLAN` 指向工作树外的契约文件：
+
+```bash
+python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN"           # 首次：基线一致、干净工作树
+python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --resume  # 续作：核对祖先与文件范围
+python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --final   # 交接：另拒绝空净变更
+```
+
+脚本只读，不运行 `verify`。它检查 Git 可见的路径（含未忽略的新文件、改名两端），不能区分同一文件里的不同作者、检查忽略文件或证明业务正确。`scope: OK` 不是验收通过。缺脚本时按技能手动核验。
+
+## 安装与更新
+
+Claude Code：
 
 ```text
 /plugin marketplace add Mr-wang007s/ai-playbook
 /plugin install ai-playbook@ai-playbook
 ```
 
-**开启自动更新（首次安装后执行一次即可）**：
-1. 在 Claude Code 中输入 `/plugin` $\rightarrow$ 切到 **Marketplaces** 标签页；
-2. 选中 `ai-playbook` $\rightarrow$ 开启 **Enable auto-update**。
-3. **Cursor 自动共享生效**：Cursor 默认开启了 `Third-Party Imports`（`Cursor Settings -> Agents -> Third-Party Imports`），会自动识别并加载本机已安装的 Claude Code 插件，无需在 Cursor 中重复安装。
+在 `/plugin` 的 Marketplaces 中可开启自动更新；手动更新使用 `claude plugin marketplace update ai-playbook && claude plugin update ai-playbook@ai-playbook`，随后 `/reload-plugins`。Cursor 如支持 Third-Party Imports，可检查导入后的命令列表。
 
-> **调用方式**：在 Claude Code 中输入 `/ai-playbook:plan-runbook`、`/ai-playbook:strict-review`、`/ai-playbook:distill-skill`（输入 `/plan` 或 `/strict` 即可模糊补全）；在支持直接加载技能名的客户端中也可直接用 `/plan-runbook` 触发。
+支持 Agent Skills 的其他客户端可用 `npx skills add Mr-wang007s/ai-playbook -g` 安装、`npx skills update -g` 更新，按客户端用 `/plan-runbook` 等短名。只复制技能目录的安装方式可能不含仓库脚本。
 
-### 2. Gemini CLI / Antigravity / 其他 Agent 客户端（可选补充）
+## 维护与评测
 
-本仓库根目录下的 `skills/*/SKILL.md` 同时完全遵循开放 Agent Skills 标准，如需同步到 Gemini CLI 或 Antigravity，可直接用社区标准 CLI 按 GitHub 目录内容 Hash 安装与更新：
+插件仓库根目录运行 `python3 -B -m unittest discover -s tests -v`。有 Claude CLI 时另运行 `claude plugin validate .`。[CI](.github/workflows/bump-version.yml) 在 PR 和 main 上执行离线检查；main 上插件内容变化且未手动改版时自动递增 patch。测试覆盖入口、引用和 Git 范围等，不代表模型实测。
 
-```bash
-# 全局安装
-npx skills add Mr-wang007s/ai-playbook -g
-
-# 后续一键拉取 GitHub 最新更新
-npx skills update -g
-```
-
----
-
-## 三、日常如何维护与迭代插件？
-
-1. 在本地源码目录（如 `~/codespaces/ai-playbook`）修改或新增 `skills/`、`agents/`、`hooks/` 后，**无需手动修改 `.claude-plugin/plugin.json` 里的 `version`**，直接提交推送：
-   ```bash
-   git add -A
-   git commit -m "feat(skills): refine strict-review cache key check"
-   git push
-   ```
-2. 推送到 `main` 分支后，仓库内置的 GitHub Action（[`.github/workflows/bump-version.yml`](.github/workflows/bump-version.yml)）会自动将 `.claude-plugin/plugin.json` 的补丁版本号 `+1`（如 `1.0.0` $\rightarrow$ `1.0.1`）并带 `[skip ci]` 提交。
-3. 另一台电脑启动新会话时，Claude Code 检测到新版本号即自动刷新本地插件缓存（若想在当前会话立即拉取，运行 `claude plugin marketplace update ai-playbook && claude plugin update ai-playbook@ai-playbook` 后执行 `/reload-plugins` 即可）。
-
-### 本地校验命令
-
-发布前可在仓库根目录使用官方 CLI 校验清单与技能 Frontmatter：
-
-```bash
-claude plugin validate .
-claude plugin validate ./skills
-```
-
----
-
-## 四、四层经验沉淀规范
-
-为防止把所有规则塞进全局常驻提示词导致上下文膨胀，日常经验按四层管理：
-
-1. **L1 全局底线层（[`rules/global-coding-rules.md`](rules/global-coding-rules.md)，$\le 50$ 行）**：只放跨所有项目永远不能犯的红线（如最小改动面、延迟耗时测试至提交前）。
-2. **L2 全局招式层（`skills/<name>/SKILL.md`，按需 `/` 触发，平时 0 Token）**：放跨项目通用的多步骤 SOP；详细模板拆入 `references/` 按需读取。
-3. **L3 项目地图层（各业务仓库根目录 `AGENTS.md`）**：新项目可复制 [`templates/AGENTS.md.template`](templates/AGENTS.md.template)；业务仓同目录放一行 `@AGENTS.md` 的 `CLAUDE.md` 即可让三端共用同一份项目文档。
-4. **L4 复利飞轮**：每次刚把 AI 从坑里拉出来时调用 `distill-skill`，趁热打铁沉淀回 L2 或 L3。
-
----
-
-## 五、仓库结构
-
-```text
-ai-playbook/
-├── .claude-plugin/
-│   ├── plugin.json                        # 插件唯一权威清单（由 CI 自动递增 version）
-│   └── marketplace.json                   # GitHub Marketplace 索引清单
-├── .github/
-│   └── workflows/
-│       └── bump-version.yml               # Push 到 main 自动递增 patch 版本号
-├── skills/                                # 核心技能与命令定义
-│   ├── plan-runbook/                      # 编译弱模型零推理施工手册
-│   ├── strict-review/                     # 实证门禁代码审查
-│   └── distill-skill/                     # 实战经验分类萃取沉淀
-├── rules/
-│   └── global-coding-rules.md             # L1 全局底线规则参考模板
-└── templates/
-    └── AGENTS.md.template                 # L3 业务仓库 AGENTS.md 启动模板
-```
+参照[评测用例与用量格式](evals/README.md)比较同一批任务。`python3 scripts/usage_report.py < usage.jsonl` 汇总每次通过验收的 GPT 和总 Token，计入失败和返工；不自动读取客户端数据。

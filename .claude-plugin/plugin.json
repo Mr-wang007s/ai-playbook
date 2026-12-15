@@ -1,7 +1,7 @@
 {
   "name": "ai-playbook",
   "version": "1.0.1",
-  "description": "High-leverage AI coding workflows: compile plans into zero-ambiguity runbooks for fast models, run strict post-implementation audits with frontier models, and distill engineering lessons.",
+  "description": "Token-conscious coding workflows: scout, plan with compact contracts, execute scoped changes, review diffs and distill lessons.",
   "author": {
     "name": "Mr-wang007s",
     "url": "https://github.com/Mr-wang007s"
