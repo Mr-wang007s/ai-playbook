@@ -7,10 +7,25 @@
 支持短名的客户端输入 `/pb-` 查找。Claude Code 使用完整插件名，例如 `/ai-playbook:pb-plan`。按任务选入口，不必把五条命令都跑一遍。
 
 - **小改动**：直接让 Flash `/pb-code 把 README.md 的标题改成 AI Playbook，只改标题`。
-- **普通需求**：让 GPT `/pb-plan 同版本删除子项后仍读到旧缓存`，把计划交给 Flash `/pb-code`。默认 L2，指定关键决策和反例；L1 适合简单任务，L3 只补关键片段。见[计划示例](skills/pb-plan/references/example.md)。
+- **普通需求**：同一个 Git 工作树里，按下面示例操作。新会话只复制上一轮给出的命令，**不用复制 JSON、源码或聊天记录**。
 - **不知道改哪里**：可先让 Flash `/pb-scan 查缓存键生成和读取路径`，只把短索引带到规划会话。
 
-### 旧命令迁移
+### 例：修缓存问题
+
+1. GPT：`/pb-plan 同版本删除子项后仍读到旧缓存`。保存[精简计划](skills/pb-plan/references/example.md)并返回下一条命令。默认 L2 只定关键决策和反例；L1 适合简单任务，L3 只补关键片段。
+2. 切到 Flash：`/pb-code CACHE-1`。读取计划、实施、定向验证，保存短报告。`CACHE-1` 换成实际返回的任务号。
+3. 只有报告要求审查或你希望复核时，再切回 GPT：`/pb-review CACHE-1`。通过就结束；需返工时把返回的 `/pb-code CACHE-1 返工：…` 交回 Flash。
+
+交接文件是 `git rev-parse --git-path ai-playbook/CACHE-1` 指向的本地目录下的 `plan.json` 和 `report.md`，不随 Git 推送，也不跨工作树。新任务换号，不猜“最新一个”。只读模式、跨设备、不同工作树或客户端不允许访问该目录时，改传计划文件或 JSON，审查和续作时附上报告；审查者还需能访问实际变更。
+
+### 卡住了怎么办
+
+- `VERIFIED`：低风险且验收通过，不必再调用 GPT。仍遵守业务仓库的必需检查。
+- `REVIEW_REQUIRED`：例如缓存、公共契约、并发或计费变更，按上面的第 3 步独立审查。
+- `BLOCKED`：缺环境就补齐后 `/pb-code CACHE-1 续作`；需要改变范围或决策就 `/pb-plan CACHE-1 <问题>`，确认增量调整后再续作。
+- 审查返回 `INCONCLUSIVE` 时只补缺失的基线或证据；`CHANGES REQUESTED` 按指定项返工，`PASS` 结束。
+
+## 命令速查与旧名迁移
 
 更新后用下列新入口，旧名不再注册，避免命令列表出现两套。已有 JSON 和 Markdown 计划仍可传给 `/pb-code`。
 
@@ -22,25 +37,21 @@
 | 定位 | [`/pb-scan`](skills/pb-scan/SKILL.md) | `/ai-playbook:pb-scan` | `/scout` |
 | 沉淀 | [`/pb-learn`](skills/pb-learn/SKILL.md) | `/ai-playbook:pb-learn` | `/distill-skill` |
 
-## 看执行报告决定下一步
-
-- `VERIFIED`：低风险且验收通过。仍遵守业务仓库的必需审查与测试要求。
-- `REVIEW_REQUIRED`：如缓存、公共契约、并发、迁移、计费等。让 GPT `/pb-review` 按计划审查。审查者直接读取 diff，不必再粘贴代码。
-- `BLOCKED`：范围不够、需要决策或同一问题两轮修复未果。只把失败位置、尝试、未完成项和待决问题交给 GPT；保留原契约，仅替换确认过的字段。续作时给 Flash 更新后的契约和上次报告，先核对实际变更。
-
-`/pb-review` 返回 `PASS`、`CHANGES REQUESTED` 或 `INCONCLUSIVE`。已提交的功能分支应提供目标分支或精确基线；空范围不能判通过。需要沉淀经验时，再用 `/pb-learn` 去重并预览，确认后写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
+仅在需要沉淀经验时使用 `/pb-learn`，确认后才写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
 
 ## 可选的本地检查（Python 3 + Git，无第三方依赖）
 
 从**业务仓库根目录**运行，`PLAYBOOK` 指向本插件源码根目录，`PLAN` 指向工作树外的契约文件：
 
 ```bash
+python3 "$PLAYBOOK/scripts/check_plan.py" --save < "$PLAN" # 可选：校验并新建本地任务，不覆盖
+python3 "$PLAYBOOK/scripts/check_plan.py" --task CACHE-1   # 按号读取，也可加 --resume 或 --final
 python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN"           # 首次：基线一致、干净工作树
 python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --resume  # 续作：核对祖先与文件范围
 python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --final   # 交接：另拒绝空净变更
 ```
 
-脚本只读，不运行 `verify`。它检查 Git 可见的路径（含未忽略的新文件、改名两端），不能区分同一文件里的不同作者、检查忽略文件或证明业务正确。`scope: OK` 不是验收通过。缺脚本时按技能手动核验。
+只有 `--save` 会写入本地计划，脚本不运行 `verify`。它检查 Git 可见的路径（含未忽略的新文件、改名两端），不能区分同一文件里的不同作者、检查忽略文件或证明业务正确。`scope: OK` 不是验收通过。缺脚本时按技能手动核验。
 
 ## 安装与更新
 

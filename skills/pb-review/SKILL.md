@@ -1,13 +1,13 @@
 ---
 name: pb-review
 description: 审改动｜只读核对增量与验收结果，指出阻塞缺陷或缺失证据。
-argument-hint: "[计划文件、提交或分支范围]"
+argument-hint: "[任务号、计划文件、提交或分支范围]"
 disable-model-invocation: true
 ---
 
 # 独立审查：先证明审了什么
 
-只读。优先读取契约、实际 diff 和验证摘要；报告是线索，不替代源码。按下列顺序确定范围：
+只读。首参为任务号（如 `CACHE-1`，匹配 `[A-Z][A-Z0-9]{0,15}-[0-9]{1,8}`）时，在仓库根用 `git rev-parse --git-path ai-playbook/<ID>` 定位目录，读 `plan.json` 和 `report.md`，核对 task、base、HEAD 与实际变更。缺计划或编号不符，不猜其他任务；报告过期或缺失不能当验收证据。按下列顺序确定范围：
 
 1. 用户明确指定的范围优先：单提交 `git show <sha>`，分支或 PR `git diff <base>...<head>`，纯工作区 `git diff HEAD`。明确的提交范围不混入本地修改。
 2. 有任务 `base` 且审当前实现时，确认其为 HEAD 祖先，用 `git diff <base>` 覆盖已提交和未提交的净变化。无契约但能确认目标分支时，用该分支与 HEAD 的 `git merge-base` 作为起点，同样审至工作树。
@@ -28,3 +28,5 @@ disable-model-invocation: true
 - `CHANGES REQUESTED`：已证实阻塞缺陷，列出需要返工的 AC；同时注明覆盖缺口。
 - `INCONCLUSIVE`：无已证实阻塞项，但范围、关键证据或要求的验收结果缺失。只索取最小补充。
 - `PASS`：有效范围已覆盖、必需证据齐全且无阻塞项。仅静态审查时不得声称测试通过。
+
+通过即结束。证据不足只说明缺什么、如何补；不要求重跑全流程。需返工时把发现写成可复制的下一条命令，沿用客户端前缀：`/pb-code <ID> 返工：<AC、位置、错误结果与修复要求>`。需改变范围或决策则改用 `/pb-plan <ID> <问题>`。无本地任务号时给最小修复建议，不假设已有任务。

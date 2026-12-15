@@ -54,16 +54,53 @@ class ScopeTests(unittest.TestCase):
     def write(self, name, content):
         (self.root / name).write_text(content, encoding="utf-8")
 
-    def check(self, *flags, error=None):
+    def run_checker(self, *args, data=None, error=None, cwd=None):
         run = subprocess.run(
-            [sys.executable, ROOT / "scripts/check_plan.py", self.plan, *flags],
-            cwd=self.root, capture_output=True, text=True,
+            [sys.executable, ROOT / "scripts/check_plan.py", *args],
+            cwd=cwd or self.root, input=data, capture_output=True, text=True,
         )
         self.assertEqual(run.returncode, int(error is not None), run.stderr)
         if error:
             self.assertIn(error, run.stderr)
-        else:
-            return json.loads(run.stdout)["changed"]
+        return run.stdout
+
+    def check(self, *flags, error=None):
+        output = self.run_checker(self.plan, *flags, error=error)
+        if not error:
+            return json.loads(output)["changed"]
+
+    def test_handoff_to_new_session_and_review(self):
+        data = self.plan.read_text(encoding="utf-8")
+        self.assertIn("/pb-code CACHE-1", self.run_checker("--save", data=data))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.run_checker("--task", "CACHE-1")
+        self.write("key", "updated")
+        self.run_checker("--task", "CACHE-1", "--resume")
+        folder = self.root / self.git("rev-parse", "--git-path", "ai-playbook/CACHE-1")
+        (folder / "report.md").write_text("REVIEW_REQUIRED", encoding="utf-8")
+        self.assertEqual(json.loads(self.run_checker("--task", "CACHE-1", "--final"))["changed"], ["key"])
+        self.assertFalse((self.root / "unexpected").exists())
+
+    def test_no_overwrite_or_fallback(self):
+        data = self.plan.read_text(encoding="utf-8")
+        self.run_checker("--save", data=data)
+        self.run_checker("--save", data=data.replace("key", "bad"), error="BLOCKED")
+        self.run_checker("--task", "../CACHE-1", error="expected task ID")
+        self.run_checker("--task", "CACHE-2", error="BLOCKED")
+        self.write("key", "updated")
+        self.run_checker("--task", "CACHE-1", "--final")
+        folder = self.root / self.git("rev-parse", "--git-path", "ai-playbook/CACHE-1")
+        (folder / "plan.json").write_text(data.replace("CACHE-1", "CACHE-2"), encoding="utf-8")
+        self.run_checker("--task", "CACHE-1", "--resume", error="task ID differs")
+
+    def test_tasks_are_local_to_each_worktree(self):
+        data = self.plan.read_text(encoding="utf-8")
+        self.run_checker("--save", data=data)
+        second = self.root.parent / "second tree"
+        self.git("worktree", "add", "-q", "--detach", str(second), "HEAD")
+        self.run_checker("--task", "CACHE-1", cwd=second, error="BLOCKED")
+        self.run_checker("--save", data=data, cwd=second)
+        self.run_checker("--task", "CACHE-1", cwd=second)
 
     def test_empty_is_not_a_review_and_commands_are_data(self):
         self.assertEqual(self.check(), [])

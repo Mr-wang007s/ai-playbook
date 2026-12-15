@@ -1,4 +1,4 @@
-"""Read-only contract and Git scope check. Never runs plan commands."""
+"""Check scope or explicitly save a new worktree-local plan. Never runs plan commands."""
 
 import argparse
 import json
@@ -41,6 +41,13 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+def task_path(task):
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{0,15}-[0-9]{1,8}", task):
+        raise ValueError("expected task ID like CACHE-1")
+    folder = git("rev-parse", "--git-path", "ai-playbook").rstrip(b"\n")
+    return Path(os.fsdecode(folder)) / task / "plan.json"
+
+
 def paths(*args):
     return {os.fsdecode(p) for p in git(*args).split(b"\0") if p}
 
@@ -79,15 +86,34 @@ def check(plan, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("plan", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("plan", type=Path, nargs="?")
+    source.add_argument("--task", help="read a local plan by ID, e.g. CACHE-1")
+    source.add_argument("--save", action="store_true", help="create a local plan from JSON on stdin")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--resume", dest="mode", action="store_const", const="resume")
     modes.add_argument("--final", dest="mode", action="store_const", const="final")
     parser.set_defaults(mode="start")
     args = parser.parse_args()
+    if args.save and args.mode != "start":
+        parser.error("--save is only for new plans")
     try:
-        plan = json.loads(args.plan.read_text(encoding="utf-8"))
+        if args.save:
+            plan = json.load(sys.stdin)
+        else:
+            path = task_path(args.task) if args.task is not None else args.plan
+            plan = json.loads(path.read_text(encoding="utf-8"))
+            if args.task and (not isinstance(plan, dict) or plan.get("task") != args.task):
+                raise ValueError("task ID differs from saved plan")
         changed = check(plan, args.mode)
+        if args.save:
+            path = task_path(plan["task"])
+            path.parent.mkdir(parents=True, exist_ok=False)
+            with path.open("x", encoding="utf-8") as output:
+                json.dump(plan, output, ensure_ascii=False, indent=2)
+                output.write("\n")
+            print(f'{path} -> /pb-code {plan["task"]}')
+            return 0
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1

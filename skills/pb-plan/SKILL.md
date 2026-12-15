@@ -13,10 +13,16 @@ disable-model-invocation: true
    - L2：指定符号、算法、不变量、边界与禁止改动；把局部实现和测试编写交给执行者。
    - L3：仅对易错部分补伪代码或精确片段。若交付补丁，注明基线，先 `git apply --check`。不默认复制 Before/After。
 3. 生成单个 JSON 对象，字段如下（按需看[示例](references/example.md)）：
-   - `task` 短 ID，`base` 为规划时 `git rev-parse HEAD` 完整 SHA，`level` 为 L1/L2/L3，`goal` 一句话。
+   - `task` 用新任务号，如 `CACHE-1`（`[A-Z][A-Z0-9]{0,15}-[0-9]{1,8}`），`base` 为 `git rev-parse HEAD` 完整 SHA，`level` 为 L1/L2/L3，`goal` 一句话。
    - `scope` 精确的仓库相对文件路径数组（含新增文件，不用通配符）；`changes` 按依赖排序的指令数组。
    - `acceptance` 用 AC1、AC2…作键，值为可判定结果，包含关键反例；`verify` 为已核实的定向命令数组，无命令则 `[]` 并写明人工验收方法。
    - `risk` 为必须独立审查的原因数组，低风险用 `[]`。公共契约、迁移、并发、缓存、计费等不可省略。
-4. 基线不含未提交内容：若任务依赖这些内容，明确提示先隔离或固定基线，不擅自提交。未指定输出路径时直接交付契约，勿覆盖原计划或修改业务文件。除非必要，不复述背景、通用纪律、日志和源码。
+4. 首次执行要求干净工作树。已有改动先提示隔离或固定基线，不擅自提交或清理。遵守用户指定的输出方式；仅聊天、只读模式或无写权限时直接给 JSON，提示换模型后 `/pb-code` 加 JSON。不改业务文件。
 
-收到 BLOCKED 时只返回对应 `task` 的决策和需替换的字段；不重写无关步骤，不擅自扩大授权。
+## 本地交接（默认）
+
+从业务仓库根目录给 `python3 <插件根>/scripts/check_plan.py --save` 的标准输入传纯 JSON（不做 shell 插值）。仅技能安装无脚本时，可用 `git rev-parse --git-path ai-playbook/<ID>` 定位，只在新建的任务目录写 `plan.json`。重名换号；校验失败先解决原因，不覆盖或绕过。无法本地交接则给 JSON。
+
+保存成功只回目标和下一条命令 `/pb-code <ID>`，使用当前客户端前缀（如 `/ai-playbook:pb-code`）。不要再贴 JSON。
+
+收到 `/pb-plan <ID> <阻塞问题>` 时，读取对应 plan.json 和 report.md，保留 task/base。只返回需要变更的字段，确认后原位更新，提示 `/pb-code <ID> 续作`；不擅自扩权。
