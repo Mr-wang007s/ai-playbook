@@ -1,4 +1,4 @@
-"""Check scope or explicitly save a new worktree-local plan. Never runs plan commands."""
+"""Check or save legacy single-contract JSON plans. Never runs plan commands."""
 
 import argparse
 import json
@@ -112,7 +112,7 @@ def main():
             with path.open("x", encoding="utf-8") as output:
                 json.dump(plan, output, ensure_ascii=False, indent=2)
                 output.write("\n")
-            print(f'{path} -> /pb-code {plan["task"]}')
+            print(f"读取「{path.resolve()}」，按旧版单任务契约执行，遇到阻塞就停。")
             return 0
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)

@@ -1,57 +1,48 @@
 # AI Playbook
 
-用 GPT-6.3 Astra 决定**做什么、不能改什么、如何验收**，用 DeepSeek V4.1 Flash 写代码和跑定向检查。通过一份短契约跨会话交接，不必让两个模型各生成一遍完整代码。插件提供显式调用的技能，不替你切换模型、发起 API 请求或自动提交。
+只提供一个技能 [`/pb-plan`](skills/pb-plan/SKILL.md)。强模型先读真实代码，确定接口、改动边界和验收方法，生成可续跑的本地多任务执行包。换到轻量模型的新会话后，直接按文件实施。执行端不需要安装插件或 Python，只需要 Git 和业务项目自己的工具。
 
-## 记两个命令：`/pb-plan` 定方案，`/pb-code` 写代码
+## 两步交接
 
-支持短名的客户端输入 `/pb-` 查找。Claude Code 使用完整插件名，例如 `/ai-playbook:pb-plan`。按任务选入口，不必把五条命令都跑一遍。
+1. 在干净的业务仓库里，用强模型输入 `/pb-plan 修复同版本删除子项后仍读到旧缓存的问题`。Claude Code 使用 `/ai-playbook:pb-plan`。
+2. 在同一工作树新开轻量模型会话，复制返回的提示，例如：**读取 `.playbook/fix-cache/START.md`，按文件执行全部任务，遇到阻塞就停。** 不用复制讨论、JSON 或源码。
 
-- **小改动**：直接让 Flash `/pb-code 把 README.md 的标题改成 AI Playbook，只改标题`。
-- **普通需求**：同一个 Git 工作树里，按下面示例操作。新会话只复制上一轮给出的命令，**不用复制 JSON、源码或聊天记录**。
-- **不知道改哪里**：可先让 Flash `/pb-scan 查缓存键生成和读取路径`，只把短索引带到规划会话。
+只想试一张卡就把“全部任务”换成“当前卡”。中断后仍用同一个入口。插件不负责切换模型、发起 API 请求、自动跑测试或提交代码。
 
-### 例：修缓存问题
+## 生成什么
 
-1. GPT：`/pb-plan 同版本删除子项后仍读到旧缓存`。保存[精简计划](skills/pb-plan/references/example.md)并返回下一条命令。默认 L2 只定关键决策和反例；L1 适合简单任务，L3 只补关键片段。
-2. 切到 Flash：`/pb-code CACHE-1`。读取计划、实施、定向验证，保存短报告。`CACHE-1` 换成实际返回的任务号。
-3. 只有报告要求审查或你希望复核时，再切回 GPT：`/pb-review CACHE-1`。通过就结束；需返工时把返回的 `/pb-code CACHE-1 返工：…` 交回 Flash。
+每次新建计划都生成 `.playbook/<task>/`，至少两张可独立验收的卡，入口始终是 `START.md`。只有一个实现点时，将实现和独立回归验收分卡。例如：
 
-交接文件是 `git rev-parse --git-path ai-playbook/CACHE-1` 指向的本地目录下的 `plan.json` 和 `report.md`，不随 Git 推送，也不跨工作树。新任务换号，不猜“最新一个”。只读模式、跨设备、不同工作树或客户端不允许访问该目录时，改传计划文件或 JSON，审查和续作时附上报告；审查者还需能访问实际变更。
-
-### 卡住了怎么办
-
-- `VERIFIED`：低风险且验收通过，不必再调用 GPT。仍遵守业务仓库的必需检查。
-- `REVIEW_REQUIRED`：例如缓存、公共契约、并发或计费变更，按上面的第 3 步独立审查。
-- `BLOCKED`：缺环境就补齐后 `/pb-code CACHE-1 续作`；需要改变范围或决策就 `/pb-plan CACHE-1 <问题>`，确认增量调整后再续作。
-- 审查返回 `INCONCLUSIVE` 时只补缺失的基线或证据；`CHANGES REQUESTED` 按指定项返工，`PASS` 结束。
-
-## 命令速查与旧名迁移
-
-更新后用下列新入口，旧名不再注册，避免命令列表出现两套。已有 JSON 和 Markdown 计划仍可传给 `/pb-code`。
-
-| 用途 | 短名 | Claude Code | 原名 |
-| --- | --- | --- | --- |
-| 规划 | [`/pb-plan`](skills/pb-plan/SKILL.md) | `/ai-playbook:pb-plan` | `/plan-runbook` |
-| 执行 | [`/pb-code`](skills/pb-code/SKILL.md) | `/ai-playbook:pb-code` | `/execute-plan` |
-| 审查 | [`/pb-review`](skills/pb-review/SKILL.md) | `/ai-playbook:pb-review` | `/strict-review` |
-| 定位 | [`/pb-scan`](skills/pb-scan/SKILL.md) | `/ai-playbook:pb-scan` | `/scout` |
-| 沉淀 | [`/pb-learn`](skills/pb-learn/SKILL.md) | `/ai-playbook:pb-learn` | `/distill-skill` |
-
-仅在需要沉淀经验时使用 `/pb-learn`，确认后才写入。全局[规则](rules/global-coding-rules.md)和项目 [AGENTS.md 模板](templates/AGENTS.md.template)是可选参考。
-
-## 可选的本地检查（Python 3 + Git，无第三方依赖）
-
-从**业务仓库根目录**运行，`PLAYBOOK` 指向本插件源码根目录，`PLAN` 指向工作树外的契约文件：
-
-```bash
-python3 "$PLAYBOOK/scripts/check_plan.py" --save < "$PLAN" # 可选：校验并新建本地任务，不覆盖
-python3 "$PLAYBOOK/scripts/check_plan.py" --task CACHE-1   # 按号读取，也可加 --resume 或 --final
-python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN"           # 首次：基线一致、干净工作树
-python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --resume  # 续作：核对祖先与文件范围
-python3 "$PLAYBOOK/scripts/check_plan.py" "$PLAN" --final   # 交接：另拒绝空净变更
+```text
+.playbook/fix-cache/
+├── START.md           通用执行规则
+├── progress.json      基线、当前卡和现场摘要
+├── tasks/
+│   ├── C01.md         实现新键及其单测
+│   └── C02.md         接入读写并验证真实路径
+├── contracts/         仅长且复用的契约才单独生成
+└── receipts/          执行者写入逐卡证据，初始为空
 ```
 
-只有 `--save` 会写入本地计划，脚本不运行 `verify`。它检查 Git 可见的路径（含未忽略的新文件、改名两端），不能区分同一文件里的不同作者、检查忽略文件或证明业务正确。`scope: OK` 不是验收通过。缺脚本时按技能手动核验。
+每卡分开写前置事实、读写位置、已定方案、步骤、验收和停止条件。短契约直接放进对应卡；超过 240 个字符且被多卡引用的契约才单独保存。默认不生成重复总计划。
+
+## 如何续跑和审查
+
+- 执行者只读入口、进度、当前卡和它明确引用的契约。先写收据，再更新进度；只有 PASS 才前进。必要验证未获授权时记录 NOT_RUN 并停止。项目测试时机和用户授权始终优先。
+- 环境恢复后从原入口继续。设计冲突时交给强模型：`/pb-plan 修订 .playbook/fix-cache/ C02 的调用方没有完整 ID`。只改受阻的未完成项，不覆盖历史收据。
+- 文件是协作约定，不是强制隔离，也不能证明模型自报真实。涉及公共接口、缓存、并发或数据迁移等风险时，另开独立会话或使用 IDE 审查：`对照执行包验收标准和基线到当前的实际改动，核对测试覆盖与遗漏，给出卡号和具体证据。`
+
+## 规划端细节
+
+技能自带 [pack.py](skills/pb-plan/scripts/pack.py)，用 Python 3 标准库和 Git 将[结构化输入](skills/pb-plan/references/examples.md)渲染为文件。只把验证命令作为文本。需要手动生成时，在业务仓库根执行，输入放在仓库外：
+
+```bash
+python3 "$PLAYBOOK/skills/pb-plan/scripts/pack.py" < /path/to/plan.json
+```
+
+`PLAYBOOK` 是插件仓库根目录。脚本检查 HEAD、工作树、卡片格式和契约引用，不覆盖同名任务。新建 `.playbook/` 时在其内部放置 `.gitignore`，不修改业务项目的忽略规则。客户端无法访问忽略文件时可加 `--out-dir /path/outside/repo`。计划可能包含项目细节，按源码同等要求保管。
+
+旧版的执行、审查、定位和沉淀命令不再注册。旧版 `plan.json` 仍可按文件交接，[check_plan.py](scripts/check_plan.py) 保留旧格式的保存和校验，不用于新执行包。
 
 ## 安装与更新
 

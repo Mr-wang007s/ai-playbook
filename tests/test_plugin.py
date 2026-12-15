@@ -18,9 +18,8 @@ class PluginTests(unittest.TestCase):
                       [(entry["name"], entry["source"]) for entry in market["plugins"]])
 
     def test_entry_points(self):
-        required = {"pb-scan", "pb-plan", "pb-code", "pb-review", "pb-learn"}
-        folders = {p.name for p in SKILLS.iterdir() if p.is_dir()}
-        self.assertFalse(required - folders)
+        folders = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
+        self.assertEqual(folders, {"pb-plan"})
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r"/ai-playbook:([\w-]+)", readme)), folders)
         for name in folders:

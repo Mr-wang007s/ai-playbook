@@ -8,12 +8,16 @@ import unittest
 from scripts.check_plan import validate
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE = ROOT / "skills/pb-plan/references/example.md"
-EXAMPLE = json.loads(TEMPLATE.read_text(encoding="utf-8").split("```json\n")[1].split("```")[0])
+EXAMPLE = {
+    "task": "CACHE-1", "base": "a" * 40, "goal": "Fix stale cache", "level": "L2",
+    "scope": ["key"], "changes": ["Include item IDs in the cache key"],
+    "acceptance": {"AC1": "Deleting an item invalidates the key"},
+    "verify": ["make test"], "risk": ["Cache semantics"],
+}
 
 
 class ContractTests(unittest.TestCase):
-    def test_documented_example(self):
+    def test_legacy_example(self):
         validate(EXAMPLE)
 
     def test_bad_contracts(self):
@@ -71,7 +75,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_handoff_to_new_session_and_review(self):
         data = self.plan.read_text(encoding="utf-8")
-        self.assertIn("/pb-code CACHE-1", self.run_checker("--save", data=data))
+        self.assertIn("CACHE-1/plan.json", self.run_checker("--save", data=data).replace("\\", "/"))
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.run_checker("--task", "CACHE-1")
         self.write("key", "updated")

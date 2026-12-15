@@ -1,7 +1,7 @@
 {
   "name": "ai-playbook",
   "version": "1.0.2",
-  "description": "Token-conscious coding workflows: scout, plan with compact contracts, execute scoped changes, review diffs and distill lessons.",
+  "description": "Plan once with pb-plan. Hand off a resumable multi-task execution pack to any coding agent.",
   "author": {
     "name": "Mr-wang007s",
     "url": "https://github.com/Mr-wang007s"
@@ -10,7 +10,7 @@
   "license": "MIT",
   "keywords": [
     "runbook",
-    "code-review",
+    "planning",
     "workflow",
     "skills"
   ]
